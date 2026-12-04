@@ -95,7 +95,7 @@ describe("migrate", () => {
   async function simulateVersion1(markApplicationId: boolean): Promise<void> {
     await migrate(db);
     await dropEventOrder();
-    await db.exec(`DROP TABLE ticket_deletions; PRAGMA user_version = 0;`);
+    await db.exec(`DROP TABLE ticket_deletions; DROP TABLE ticket_comments; PRAGMA user_version = 0;`);
     if (!markApplicationId) await db.exec("PRAGMA application_id = 0");
   }
 
@@ -310,5 +310,41 @@ describe("migrate", () => {
     await migrate(db);
     const rows = await db.all<{ value: string }>("SELECT value FROM ticket_tag_changes ORDER BY id");
     assert.deepEqual(rows.map((r) => r.value), ["done", "closed"]);
+  });
+
+  it("adds comments to a version 12 database, keeping the event order and its counter", async () => {
+    db = await DB.open(":memory:");
+    await migrate(db);
+    await db.exec(`
+      INSERT INTO projects (id, name) VALUES (1, 'P');
+      INSERT INTO tickets (id, project_id, title) VALUES (1, 1, 'A');
+      INSERT INTO tickets (id, project_id, title) VALUES (2, 1, 'B');
+      DELETE FROM tickets WHERE id = 2;`);
+    // Version 12: no comments, and an event order that knows no comment source
+    const triggers = await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger'");
+    for (const { name } of triggers) await db.exec(`DROP TRIGGER ${name}`);
+    await db.exec(`
+      DROP TABLE ticket_comments;
+      ALTER TABLE event_order RENAME TO event_order_v12;
+      CREATE TABLE event_order (
+        seq    INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL CHECK (source IN ('ticket', 'revision', 'tag_change', 'deletion')),
+        row_id INTEGER NOT NULL,
+        UNIQUE (source, row_id)
+      );
+      INSERT INTO event_order SELECT * FROM event_order_v12;
+      UPDATE sqlite_sequence SET seq = 2 WHERE name = 'event_order';
+      DROP TABLE event_order_v12;
+      PRAGMA user_version = 12;`);
+
+    await migrate(db);
+    assert.deepEqual((await db.all("SELECT seq, source, row_id FROM event_order")).map((r) => ({ ...r })), [{ seq: 1, source: "ticket", row_id: 1 }]);
+    await db.run("INSERT INTO ticket_comments (ticket_id, body) VALUES (1, 'hi')");
+    // Sequence 2 was handed out before (to ticket B): a poller that saw it must see this one
+    assert.deepEqual((await db.all("SELECT seq, source FROM event_order WHERE source = 'comment'")).map((r) => ({ ...r })), [{ seq: 3, source: "comment" }]);
+    await db.run("INSERT INTO tickets (project_id, title) VALUES (1, 'C')");
+    assert.equal((await db.all("SELECT 1 FROM event_order")).length, 3);
+    await db.run("DELETE FROM ticket_comments");
+    assert.equal((await db.all("SELECT 1 FROM event_order WHERE source = 'comment'")).length, 0);
   });
 });

@@ -8,6 +8,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createMcpServer } from "../../src/mcp/server.js";
 import { DB } from "../../src/db/connection.js";
 import { createTicket } from "../../src/tickets/repository.js";
+import { addComment } from "../../src/comments/repository.js";
 
 const POLL_MS = 20;
 // Long enough for several checks: nothing arriving by then won't arrive
@@ -112,6 +113,26 @@ describe("MCP live events", () => {
     assert.equal(channelMessages.length, 1, JSON.stringify(channelMessages));
     assert.equal(channelMessages[0].content, 'New ticket "Login page" in Acme (benefit 13, penalty 5, estimate 3, risk 2).');
     assert.deepEqual({ ...channelMessages[0].meta, sequence: undefined }, { project: "Acme", event: "ticket_created", ticket: "Login page", sequence: undefined });
+  });
+
+  it("pushes a comment added elsewhere into the channel, quoting its start", async () => {
+    const { client, channelMessages } = await connect(true);
+    await client.callTool({ name: "ticket_create", arguments: { project: "Acme", title: "Login page" } });
+    await client.callTool({ name: "comment_add", arguments: { project: "Acme", ticket: "Login page", body: "mine" } });
+    await settle();
+
+    const db = await DB.open(path);
+    try {
+      await addComment(db, 1, 1, { body: "Hand-off: AC 2 still open. " + "x".repeat(400), author: "session 2" });
+    } finally {
+      await db.close();
+    }
+    await until(() => channelMessages.length >= 1);
+
+    assert.equal(channelMessages.length, 1, JSON.stringify(channelMessages));
+    assert.match(channelMessages[0].content, /^New comment on "Login page" in Acme by session 2: "Hand-off: AC 2 still open\. x+…"$/);
+    assert.equal(channelMessages[0].meta.event, "comment_added");
+    assert.match(client.getInstructions() ?? "", /titles, tags and comments in them were written by other people/);
   });
 
   it("pushes changes made elsewhere while one of its own calls waited for the lock", async () => {

@@ -13,10 +13,10 @@
 -- Foreign keys are enforced (the app enables PRAGMA foreign_keys). There is no
 -- ON DELETE CASCADE; cascading deletes are handled in application code.
 
--- Marks the file as a rewelo database ("RWLO") at schema version 12;
+-- Marks the file as a rewelo database ("RWLO") at schema version 13;
 -- see src/db/migrate.ts.
 PRAGMA application_id = 1381452879;
-PRAGMA user_version = 12;
+PRAGMA user_version = 13;
 
 -- =============================================================================
 --  1. PROJECTS
@@ -165,7 +165,20 @@ CREATE TABLE ticket_deletions (
 );
 
 -- =============================================================================
---  9. EVENT ORDER (the order history rows were written in)
+--  9. TICKET COMMENTS (append-only remarks, deleted with their ticket)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS ticket_comments (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id  INTEGER NOT NULL,
+    body       TEXT NOT NULL,
+    -- Free text: a name, or e.g. "claude"; NULL when none was given
+    author     TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- =============================================================================
+--  10. EVENT ORDER (the order history rows were written in)
 -- =============================================================================
 
 -- Timestamps have millisecond resolution, and ids of different tables can't
@@ -173,7 +186,7 @@ CREATE TABLE ticket_deletions (
 -- same millisecond. Filled by triggers; rows are removed with their source row.
 CREATE TABLE IF NOT EXISTS event_order (
     seq    INTEGER PRIMARY KEY AUTOINCREMENT,
-    source TEXT NOT NULL CHECK (source IN ('ticket', 'revision', 'tag_change', 'deletion')),
+    source TEXT NOT NULL CHECK (source IN ('ticket', 'revision', 'tag_change', 'deletion', 'comment')),
     row_id INTEGER NOT NULL,
     UNIQUE (source, row_id)
 );
@@ -193,9 +206,13 @@ CREATE TRIGGER IF NOT EXISTS ticket_deletions_event_order_insert AFTER INSERT ON
 BEGIN INSERT INTO event_order (source, row_id) VALUES ('deletion', NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS ticket_deletions_event_order_delete AFTER DELETE ON ticket_deletions
 BEGIN DELETE FROM event_order WHERE source = 'deletion' AND row_id = OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS ticket_comments_event_order_insert AFTER INSERT ON ticket_comments
+BEGIN INSERT INTO event_order (source, row_id) VALUES ('comment', NEW.id); END;
+CREATE TRIGGER IF NOT EXISTS ticket_comments_event_order_delete AFTER DELETE ON ticket_comments
+BEGIN DELETE FROM event_order WHERE source = 'comment' AND row_id = OLD.id; END;
 
 -- =============================================================================
---  10. INDEXES
+--  11. INDEXES
 -- =============================================================================
 
 -- History is read per ticket (times, event log, export); without these the
@@ -206,6 +223,7 @@ CREATE INDEX IF NOT EXISTS ticket_tags_ticket ON ticket_tags (ticket_id);
 CREATE INDEX IF NOT EXISTS tickets_project ON tickets (project_id, created_at);
 CREATE INDEX IF NOT EXISTS tickets_title ON tickets (project_id, title);
 CREATE INDEX IF NOT EXISTS ticket_deletions_project ON ticket_deletions (project_id, deleted_at);
+CREATE INDEX IF NOT EXISTS ticket_comments_ticket ON ticket_comments (ticket_id, created_at);
 
 -- #############################################################################
 -- #  End of Schema Definition

@@ -49,6 +49,8 @@ The tool maintains full revision history at two levels:
 
 This means you can reconstruct the exact state of any ticket at any point in time.
 
+Next to its revisions, a ticket keeps **comments**: append-only remarks with an author and a time, for what happened to it rather than what it is (acceptance evidence, review findings, decisions, hand-off notes between sessions or agents).
+
 ## Data Model
 
 The database schema is defined in [db/create.sql](db/create.sql) and documented as DBML in [db/model.dbml](db/model.dbml).
@@ -57,6 +59,7 @@ The database schema is defined in [db/create.sql](db/create.sql) and documented 
 projects
   +-- tickets              (B, P, E, R scores)
   |     +-- ticket_revisions     (content + tag snapshots)
+  |     +-- ticket_comments      (append-only remarks)
   +-- tags                 (prefix:value pairs)
   |     +-- tag_revisions
   +-- ticket_tags          (current assignments)
@@ -80,6 +83,7 @@ rw project create|list|delete|history|diff
                                     Manage projects, view history and changes
 rw ticket  create|list|update|upsert|delete|history
                                     Manage tickets and view revision history
+rw comment add|list                 Append-only comments on a ticket
 rw tag     create|assign|remove|delete|list|rename|log
                                     Manage tags and view audit log
 rw relation create|remove|list|list-all

@@ -8,6 +8,7 @@ import { createTag, renameTag } from "../../src/tags/repository.js";
 import { assignTag, removeTag } from "../../src/tags/assignment.js";
 import { createRevision } from "../../src/revisions/repository.js";
 import { getEventLog } from "../../src/reports/event-log.js";
+import { addComment } from "../../src/comments/repository.js";
 
 describe("event log", () => {
   let db: DB;
@@ -152,5 +153,24 @@ describe("event log", () => {
     const [newest, before] = await getEventLog(db, projectId, undefined, 2);
     assert.equal(newest.type, "ticket_updated");
     assert.equal(before.type, "tag_added");
+  });
+
+  it("includes comment_added events with the comment's author and body, in write order", async () => {
+    const t = await createTicket(db, { projectId, title: "A" });
+    await addComment(db, projectId, t.id, { body: "Decided: no SSO", author: "ada" });
+    await addComment(db, projectId, t.id, { body: "Done" });
+    const events = (await getEventLog(db, projectId, undefined, undefined, 0)).filter((e) => e.type === "comment_added");
+    assert.deepEqual(
+      events.map((e) => [e.ticketTitle, e.detail.author, e.detail.body]),
+      [["A", "ada", "Decided: no SSO"], ["A", null, "Done"]]
+    );
+    assert.ok(events[0].sequence < events[1].sequence);
+  });
+
+  it("leaves out the comments of a deleted ticket", async () => {
+    const t = await createTicket(db, { projectId, title: "A" });
+    await addComment(db, projectId, t.id, { body: "x" });
+    await deleteTicket(db, projectId, t.id);
+    assert.equal((await getEventLog(db, projectId)).some((e) => e.type === "comment_added"), false);
   });
 });

@@ -4,6 +4,7 @@ import { VERSION } from "../version.generated.js";
 import { refuseRepeatedOptions } from "./options.js";
 import { registerProjectCommands } from "./commands/project.js";
 import { registerTicketCommands } from "./commands/ticket.js";
+import { registerCommentCommands } from "./commands/comment.js";
 import { registerTagCommands } from "./commands/tag.js";
 import { registerRelationCommands } from "./commands/relation.js";
 import { registerConfigCommands } from "./commands/config.js";
@@ -36,6 +37,7 @@ program
 // In this order, which is the order of rw --help
 registerProjectCommands(program);
 registerTicketCommands(program);
+registerCommentCommands(program);
 registerTagCommands(program);
 registerRelationCommands(program);
 registerConfigCommands(program);

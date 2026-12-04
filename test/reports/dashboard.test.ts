@@ -9,6 +9,7 @@ import { renderDashboard, renderDashboardHtml, type DashboardModel } from "../..
 import { setWeights } from "../../src/weights/repository.js";
 import { createTag } from "../../src/tags/repository.js";
 import { assignTag } from "../../src/tags/assignment.js";
+import { addComment } from "../../src/comments/repository.js";
 
 describe("dashboard report", () => {
   let db: DB;
@@ -325,6 +326,32 @@ describe("dashboard ticket browser", () => {
     await createTicket(db, { projectId, title: "Long", description: "x".repeat(2500) });
     const html = await renderDashboard(db, projectId, "Browse");
     assert.match(html, new RegExp(`<p class="desc">x{2000}…</p><p class="meta">The first 2,000 characters;`));
+  });
+
+  it("shows a ticket's comments in its details, escaped, oldest first", async () => {
+    const a = await createTicket(db, { projectId, title: "Login" });
+    const b = await createTicket(db, { projectId, title: "Signup" });
+    await addComment(db, projectId, a.id, { body: "AC 1 passed\n<i>run 41</i>", author: "claude" });
+    await addComment(db, projectId, a.id, { body: "Reviewed" });
+
+    const html = await renderDashboard(db, projectId, "Browse");
+    const detail = html.split(`<dialog id="ticket-${a.id}"`)[1].split("</dialog>")[0];
+    assert.match(detail, /<h3>Comments<\/h3>\s*<ol class="comments"><li><p class="meta">claude · [^<]+<\/p><p class="desc">AC 1 passed\n&lt;i&gt;run 41&lt;\/i&gt;<\/p><\/li><li><p class="meta">\d{4}-[^<]+<\/p><p class="desc">Reviewed<\/p><\/li><\/ol>/);
+    assert.doesNotMatch(detail, /The newest/);
+    const other = html.split(`<dialog id="ticket-${b.id}"`)[1].split("</dialog>")[0];
+    assert.match(other, /No comments\./);
+  });
+
+  it("shows only the newest comments of a ticket that has many, each cut to its first characters", async () => {
+    const t = await createTicket(db, { projectId, title: "Busy" });
+    for (let i = 1; i <= 12; i++) await addComment(db, projectId, t.id, { body: `c${i}` });
+    await addComment(db, projectId, t.id, { body: "y".repeat(1500) });
+    const html = await renderDashboard(db, projectId, "Browse");
+    const detail = html.split(`<dialog id="ticket-${t.id}"`)[1].split("</dialog>")[0];
+    assert.match(detail, /The newest 10 of 13 comments; <code>rw comment list<\/code>/);
+    const shown = [...detail.matchAll(/<p class="desc">([^<]*)<\/p>/g)].map((m) => m[1]);
+    assert.deepEqual(shown.slice(0, -1), ["c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12"]);
+    assert.equal(shown.at(-1), "y".repeat(1000) + "…");
   });
 
   it("offers no browser without tickets", async () => {

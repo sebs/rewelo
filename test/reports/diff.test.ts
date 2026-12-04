@@ -8,6 +8,7 @@ import { createTag, deleteTag, renameTag } from "../../src/tags/repository.js";
 import { assignTag, removeTag } from "../../src/tags/assignment.js";
 import { createRevision } from "../../src/revisions/repository.js";
 import { getProjectDiff } from "../../src/reports/diff.js";
+import { addComment } from "../../src/comments/repository.js";
 
 // A timestamp strictly between what was written before and after it: since
 // is exclusive, and writes in the same millisecond would be ambiguous.
@@ -187,5 +188,17 @@ describe("project diff", () => {
     await deleteTicket(db, projectId, t.id);
 
     assert.deepEqual((await getProjectDiff(db, projectId, before)).deletedTickets, []);
+  });
+
+  it("lists comments added since, oldest first", async () => {
+    const t = await createTicket(db, { projectId, title: "A" });
+    await addComment(db, projectId, t.id, { body: "before" });
+    const since = await now();
+    await addComment(db, projectId, t.id, { body: "after", author: "ada" });
+    await addComment(db, projectId, t.id, { body: "later" });
+
+    const diff = await getProjectDiff(db, projectId, since);
+    assert.deepEqual(diff.newComments.map((c) => [c.ticketTitle, c.author, c.body]), [["A", "ada", "after"], ["A", null, "later"]]);
+    assert.deepEqual(diff.updatedTickets, []);
   });
 });

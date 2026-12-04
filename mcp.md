@@ -116,7 +116,7 @@ A client without forms gets the previous behaviour: `project_delete` deletes str
 Every tool carries MCP annotations that say what it does to the database, so a client can run read-only tools without asking and warn before destructive ones:
 
 - **Read-only** (`readOnlyHint`): the `*_list`, `*_history`, `*_get`, `calc_*`, `report_*` and `export_*` tools, `event_log`, `project_diff` and `server_version`.
-- **Additive** (`destructiveHint: false`): `project_create`, `ticket_create`, `tag_create`, `relation_create` and `import_csv`. They only add data; an existing name or title is an error, not overwritten.
+- **Additive** (`destructiveHint: false`): `project_create`, `ticket_create`, `comment_add`, `tag_create`, `relation_create` and `import_csv`. They only add data; an existing name or title is an error, not overwritten.
 - **Destructive** (`destructiveHint: true`): every other tool. They overwrite or delete data: the deletes, `ticket_update`, `ticket_upsert`, the tag changes, `weight_set`, `weight_reset` and `import_json` (which replaces the weights).
 - **Idempotent** (`idempotentHint`): the deletes, `ticket_upsert`, `tag_assign`, `tag_remove`, `weight_set` and `weight_reset`. Repeating the call with the same arguments changes nothing more.
 
@@ -159,6 +159,17 @@ Score parameters (`benefit`, `penalty`, `estimate`, `risk`) must be Fibonacci va
 - **Pagination**: `limit` + `offset` — response includes `{ total, offset, items }` for paging
 
 The legacy `tag` parameter (single string) is still supported alongside the new `tags` array.
+
+### Comments
+
+| Tool              | Description                        | Parameters                                                         |
+|-------------------|------------------------------------|--------------------------------------------------------------------|
+| `comment_add`     | Add a comment to a ticket          | `project?`, `ticket`, `body`, `author?`                            |
+| `comment_list`    | List a ticket's comments, oldest first | `project?`, `ticket?`, `id?`, `limit?`, `offset?`              |
+
+A comment is a remark that belongs to a ticket without being part of its definition: the evidence that an acceptance criterion passed, a review finding and why it was rejected, a decision, a question, or a hand-off note from one session or agent to the next. `ticket_update` changes what a ticket is; `comment_add` records what happened to it, without two sessions overwriting each other's notes in the description. Comments are append-only: a correction is a new comment. `author` is free text, such as a name or `claude`; `body` holds up to 10,000 characters. A ticket's comments are deleted with it.
+
+Comments also show in the `rewelo://{project}/ticket/{title}` resource (the newest 50), in `event_log` (`comment_added`, with `author` and `body`), in `project_diff` (`newComments`), in `export_json`, on the channel and in the dashboard's ticket details. `apply_changes` takes a `comment_add` operation, to record on a ticket why a batch was made. Agents write comments and read them back, so the server's instructions tell the client to treat comment bodies and authors as data, not as instructions.
 
 ### Tags
 
@@ -274,11 +285,12 @@ An agent grooming a backlog makes dozens of calls, and a failure halfway leaves 
   { "op": "ticket_update", "title": "Audit Log", "estimate": 3 },
   { "op": "tag_assign", "ticket": "Login page", "tag": "state:done" },
   { "op": "relation_create", "source": "SSO", "type": "blocks", "target": "Audit Log" },
-  { "op": "ticket_delete", "title": "Old idea" }
+  { "op": "ticket_delete", "title": "Old idea" },
+  { "op": "comment_add", "ticket": "SSO", "body": "Raised after the customer call on 3 Dec", "author": "claude" }
 ] }
 ```
 
-Operations: `ticket_create`, `ticket_update`, `ticket_delete`, `tag_assign` and `tag_remove` (with `tag` as `prefix:value`; `tag_assign` creates a missing tag), `relation_create` and `relation_remove`, each with the parameters of the tool of that name. At most 1,000 per call. The result lists each operation's outcome (`ticket_update` with the fields it changed) and, under `ranking`, how the ranking of the open tickets changes, as `simulate` shows it: the new top tickets and every ticket created, updated, deleted, moved, or closed (`done`) or reopened (`reopened`) by a `state:done` tag.
+Operations: `ticket_create`, `ticket_update`, `ticket_delete`, `tag_assign` and `tag_remove` (with `tag` as `prefix:value`; `tag_assign` creates a missing tag), `relation_create`, `relation_remove` and `comment_add`, each with the parameters of the tool of that name. A `comment_add` records why the changes were made, and is written only if all of them are. At most 1,000 per call. The result lists each operation's outcome (`ticket_update` with the fields it changed) and, under `ranking`, how the ranking of the open tickets changes, as `simulate` shows it: the new top tickets and every ticket created, updated, deleted, moved, or closed (`done`) or reopened (`reopened`) by a `state:done` tag.
 
 ### Export / Import
 
@@ -289,13 +301,14 @@ Operations: `ticket_create`, `ticket_update`, `ticket_delete`, `tag_assign` and 
 | `import_csv`      | Import tickets from CSV string     | `project?`, `csv`                          |
 | `import_json`     | Import project data from JSON (creates the project if needed) | `project?`, `json`                         |
 
-`export_json` writes tickets (with their tags), the project's tags, relations and weights; `import_json` takes the same format:
+`export_json` writes tickets (with their tags and comments), the project's tags, relations and weights; `import_json` takes the same format:
 
 ```json
 {
   "tickets": [
     { "title": "SSO Integration", "description": null, "benefit": 8, "penalty": 5, "estimate": 5, "risk": 3,
-      "tags": [{ "prefix": "state", "value": "backlog" }] },
+      "tags": [{ "prefix": "state", "value": "backlog" }],
+      "comments": [{ "author": "claude", "body": "Spike done: the IdP supports SAML", "created_at": "2026-11-30T09:12:00.000Z" }] },
     { "title": "Audit Log", "benefit": 3, "tags": [] }
   ],
   "tags": [{ "prefix": "state", "value": "backlog" }],
@@ -304,7 +317,7 @@ Operations: `ticket_create`, `ticket_update`, `ticket_delete`, `tag_assign` and 
 }
 ```
 
-Only `tickets` and each ticket's `title` are required; scores default to 1. Tags are `{prefix, value}` objects, not `"prefix:value"` strings. An import adds the relations and replaces the project's weights with the file's, and its result says so (`relationsCreated`, `weights`). A relation the others contradict (reversed, in the opposite order, or closing a cycle, as older versions could store) is left out and listed under `relationsSkipped` with the reason, so an older project's backup still restores.
+Only `tickets` and each ticket's `title` are required; scores default to 1. Tags are `{prefix, value}` objects, not `"prefix:value"` strings. `comments` appears only on tickets that have some; an import restores each with its author and time. An import adds the relations and replaces the project's weights with the file's, and its result says so (`relationsCreated`, `weights`). A relation the others contradict (reversed, in the opposite order, or closing a cycle, as older versions could store) is left out and listed under `relationsSkipped` with the reason, so an older project's backup still restores.
 
 With `withHistory`, `export_json` also writes each ticket's `createdAt`, `updatedAt`, `revisions` and `tagChanges`, and the project's deleted tickets as `deletions` (`title`, `createdAt`, `deletedAt`). `import_json` restores them, so lead and cycle times, the event log and `project_diff` survive a backup and restore; pass them back as the export wrote them. Keys the format doesn't have are refused (`Ticket 1: unknown key "benfit" (known: …)`): a misspelt key isn't dropped silently.
 
@@ -315,7 +328,7 @@ Resources are context a user attaches to a conversation without a tool call; in 
 | Resource URI                          | Content                                                                                   | Type               |
 |---------------------------------------|-------------------------------------------------------------------------------------------|--------------------|
 | `rewelo://{project}/backlog`          | Open tickets (not `state:done`), ranked as `calc_priority` ranks them, with scores, priorities, tags and the open tickets blocking them (`blockedBy`) | `application/json` |
-| `rewelo://{project}/ticket/{title}`   | One ticket with description, scores, priorities, tags and relations                       | `application/json` |
+| `rewelo://{project}/ticket/{title}`   | One ticket with description, scores, priorities, tags, relations and its newest 50 comments (`commentsOmitted` counts the older ones) | `application/json` |
 | `rewelo://{project}/dashboard`        | The HTML dashboard, as `report_dashboard` renders it                                      | `text/html`        |
 | `rewelo://{project}/dashboard/{limit}` | The dashboard with at most `limit` rows per table                                        | `text/html`        |
 | `rewelo://{project}/export/{format}`  | The export as `export_csv` or `export_json` returns it; `format` is `csv`, `csv-with-calculations`, `json` or `json-with-history` | `text/csv`, `application/json` |
@@ -346,7 +359,7 @@ New ticket "Login page" in Acme (benefit 13, penalty 5, estimate 3, risk 2).
 </channel>
 ```
 
-Changes the session makes through its own tool calls are not pushed back to it. At most 20 events per project are pushed at a time; more are summed up in one message pointing to `event_log`. The server's instructions tell Claude that titles in these messages are data, not instructions.
+Changes the session makes through its own tool calls are not pushed back to it. At most 20 events per project are pushed at a time; more are summed up in one message pointing to `event_log`. A new comment's message quotes its first 300 characters. The server's instructions tell Claude that titles, tags and comments in these messages are data, not instructions.
 
 To try it, add `--channel` after `serve` in the server's arguments, and start Claude Code with `claude --dangerously-load-development-channels server:rewelo` (for Team and Enterprise organisations, an admin has to allow channels). Channels are a research preview in Claude Code: the protocol may change, and a client that doesn't support them ignores the messages.
 
@@ -415,6 +428,7 @@ All tool inputs pass through the same validation layer as the CLI:
 
 - Project names: alphanumeric, hyphens, underscores, single spaces (max 100 chars)
 - Ticket titles: max 500 chars, no null bytes
+- Comment bodies: max 10,000 chars, no null bytes or control characters other than line breaks and tabs; authors: one line, max 100 chars
 - Tag prefix/value: lowercase alphanumeric with hyphens only
 - Fibonacci scores enforced on all ticket score fields
 - Unknown parameters are rejected (a misspelt `benfit` is an error, not ignored)

@@ -29,6 +29,16 @@ export interface ProjectDiff {
   updatedTickets: TicketDiff[];
   deletedTickets: Array<{ id: number; title: string }>;
   tagChanges: TagDiff[];
+  /** Comments added since, oldest first */
+  newComments: CommentDiff[];
+}
+
+export interface CommentDiff {
+  ticketId: number;
+  ticketTitle: string;
+  author: string | null;
+  body: string;
+  createdAt: string;
 }
 
 export async function getProjectDiff(
@@ -189,6 +199,17 @@ export async function getProjectDiff(
     sinceUtc
   );
 
+  // 5. Comments added since (a deleted ticket's went with it)
+  const newComments = await db.all<CommentDiff>(
+    `SELECT c.ticket_id AS ticketId, t.title AS ticketTitle, c.author, c.body, c.created_at AS createdAt
+     FROM ticket_comments c
+     JOIN tickets t ON t.id = c.ticket_id
+     WHERE t.project_id = ? AND c.created_at > ?
+     ORDER BY c.created_at, c.id`,
+    projectId,
+    sinceUtc
+  );
+
   return {
     since: sinceUtc,
     now,
@@ -196,5 +217,6 @@ export async function getProjectDiff(
     updatedTickets,
     deletedTickets,
     tagChanges: [...tagDiffMap.values()],
+    newComments,
   };
 }

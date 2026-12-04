@@ -23,6 +23,23 @@ const VERSION_1_TABLES = [
   "weight_configs",
 ];
 
+// The tables whose rows are events, and their source in event_order
+const EVENT_SOURCES = [
+  ["ticket", "tickets"],
+  ["revision", "ticket_revisions"],
+  ["tag_change", "ticket_tag_changes"],
+  ["deletion", "ticket_deletions"],
+  ["comment", "ticket_comments"],
+] as const;
+
+// The triggers that keep a table's rows in event_order, as in create.sql
+function eventOrderTriggers(source: string, table: string): string {
+  return `CREATE TRIGGER IF NOT EXISTS ${table}_event_order_insert AFTER INSERT ON ${table}
+    BEGIN INSERT INTO event_order (source, row_id) VALUES ('${source}', NEW.id); END;
+    CREATE TRIGGER IF NOT EXISTS ${table}_event_order_delete AFTER DELETE ON ${table}
+    BEGIN DELETE FROM event_order WHERE source = '${source}' AND row_id = OLD.id; END;`;
+}
+
 // Upgrades for existing databases, applied in order. db/create.sql always
 // holds the complete current schema and sets user_version to SCHEMA_VERSION.
 const MIGRATIONS: { version: number; sql?: string; run?: (db: DB) => Promise<void> }[] = [
@@ -161,6 +178,34 @@ const MIGRATIONS: { version: number; sql?: string; run?: (db: DB) => Promise<voi
     // source and, for depends-on, by target
     version: 12,
     sql: `CREATE INDEX IF NOT EXISTS ticket_relations_target ON ticket_relations (project_id, target_id)`,
+  },
+  {
+    // Comments on tickets. Their events take their place in the event
+    // order, whose CHECK has to name the new source: SQLite can't change a
+    // CHECK, so the table is built again, its triggers with it, and keeps
+    // its counter (a sequence once handed out is never handed out again)
+    version: 13,
+    sql: `CREATE TABLE IF NOT EXISTS ticket_comments (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        ticket_id  INTEGER NOT NULL,
+        body       TEXT NOT NULL,
+        author     TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE INDEX IF NOT EXISTS ticket_comments_ticket ON ticket_comments (ticket_id, created_at);
+    ${EVENT_SOURCES.map(([, table]) => `DROP TRIGGER IF EXISTS ${table}_event_order_insert; DROP TRIGGER IF EXISTS ${table}_event_order_delete;`).join("\n    ")}
+    CREATE TABLE event_order_v13 (
+        seq    INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL CHECK (source IN ('ticket', 'revision', 'tag_change', 'deletion', 'comment')),
+        row_id INTEGER NOT NULL,
+        UNIQUE (source, row_id)
+    );
+    INSERT INTO event_order_v13 (seq, source, row_id) SELECT seq, source, row_id FROM event_order;
+    DELETE FROM sqlite_sequence WHERE name = 'event_order_v13';
+    INSERT INTO sqlite_sequence (name, seq) SELECT 'event_order_v13', seq FROM sqlite_sequence WHERE name = 'event_order';
+    DROP TABLE event_order;
+    ALTER TABLE event_order_v13 RENAME TO event_order;
+    ${EVENT_SOURCES.map(([source, table]) => eventOrderTriggers(source, table)).join("\n    ")}`,
   },
 ];
 

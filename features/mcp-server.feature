@@ -32,6 +32,8 @@ Feature: MCP Server
       | ticket_upsert         |
       | ticket_delete         |
       | ticket_history        |
+      | comment_add           |
+      | comment_list          |
       | tag_create            |
       | tag_assign            |
       | tag_remove            |

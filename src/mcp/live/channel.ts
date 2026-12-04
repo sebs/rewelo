@@ -1,10 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { DB } from "../../db/connection.js";
 import { listProjects } from "../../projects/repository.js";
+import { truncate } from "../../text.js";
 import { getEventLog, lastEventSequence, type ProjectEvent } from "../../reports/event-log.js";
 
 // Events pushed per project and check; more are summed up in one message
 const MAX_CHANNEL_EVENTS = 20;
+// Characters of a new comment a message quotes
+const CHANNEL_COMMENT_CHARS = 300;
 
 function describe(project: string, e: ProjectEvent): string {
   const ticket = `"${e.ticketTitle}" in ${project}`;
@@ -20,6 +23,12 @@ function describe(project: string, e: ProjectEvent): string {
       return `Ticket ${ticket} was tagged ${d.prefix}:${d.value}.`;
     case "tag_removed":
       return `Ticket ${ticket} lost the tag ${d.prefix}:${d.value}.`;
+    case "comment_added": {
+      // The start of it: comment_list has it all
+      const body = String(d.body);
+      const shown = truncate(body, CHANNEL_COMMENT_CHARS);
+      return `New comment on ${ticket}${d.author ? ` by ${d.author}` : ""}: "${shown}${shown === body ? "" : "…"}"`;
+    }
   }
 }
 

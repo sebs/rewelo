@@ -1,6 +1,6 @@
 import { DB } from "../../db/connection.js";
 import { assertFibonacci } from "../../domain/scores.js";
-import { ValidationError } from "../../errors.js";
+import { prefixErrors, ValidationError } from "../../errors.js";
 import { ensureTag } from "../../tags/repository.js";
 import { isBlank } from "../../text.js";
 import { checkKeys, parseTags } from "./values.js";
@@ -9,8 +9,8 @@ import { checkKeys, parseTags } from "./values.js";
 // ticket_revisions and ticket_tag_changes, with sequence and the tag's name now
 const REVISION_KEYS = ["id", "ticket_id", "title", "description", "benefit", "penalty", "estimate", "risk", "tags", "revised_at", "sequence"];
 const TAG_CHANGE_KEYS = ["id", "ticket_id", "tag_id", "action", "prefix", "value", "changed_at", "tag", "sequence"];
-import type { ImportableHistory, ImportableRevision, ImportableTagChange, TagPair, SerializedDeletion } from "../types.js";
-import { hasUnpairedSurrogate, validateTicketDescription } from "../../validation/strings.js";
+import type { ImportableHistory, ImportableRevision, ImportableTagChange, TagPair, SerializedComment, SerializedDeletion } from "../types.js";
+import { hasUnpairedSurrogate, validateCommentAuthor, validateCommentBody, validateTicketDescription } from "../../validation/strings.js";
 import { normalizeSince } from "../../validation/timestamps.js";
 
 // A ticket's history in the JSON export (--with-history): read, checked, and
@@ -167,8 +167,38 @@ export function checkHistory(history: ImportableHistory, tags: TagPair[]): void 
 export type PendingHistoryRow = { sequence?: number; at: string } & (
   | { ticketId: number; revision: ImportableRevision }
   | { ticketId: number; tagChange: ImportableTagChange }
+  | { ticketId: number; comment: SerializedComment }
   | { deletion: SerializedDeletion }
 );
+
+const COMMENT_KEYS = ["author", "body", "created_at", "sequence"];
+
+/**
+ * A ticket's comments as export json writes them. createdAt, the ticket's
+ * creation time if the file has it: no comment can be older.
+ */
+export function parseComments(raw: unknown, createdAt?: string): SerializedComment[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const now = new Date(Date.now() + CLOCK_SKEW_MS).toISOString();
+  return list(raw, "comments").map((c, j) => {
+    const at = `comment ${j + 1}`;
+    checkKeys(c, COMMENT_KEYS, at);
+    if (typeof c.body !== "string") throw new ValidationError(`${at}: body must be a string`);
+    if (c.author !== undefined && c.author !== null && typeof c.author !== "string") {
+      throw new ValidationError(`${at}: author must be a string or null`);
+    }
+    const body = prefixErrors(at, () => validateCommentBody(c.body as string));
+    const author = prefixErrors(at, () => validateCommentAuthor(c.author as string | null | undefined)) ?? null;
+    const created = timestamp(c.created_at, `${at} created_at`);
+    if (created > now) throw new ValidationError(`${at} created_at is in the future`);
+    if (createdAt !== undefined && created < createdAt) throw new ValidationError(`${at} created_at is before createdAt`);
+    return { author, body, created_at: created, ...sequence(c.sequence, at) };
+  });
+}
+
+/** Comments as history rows, written in their place among the others */
+export const commentRows = (ticketId: number, comments: SerializedComment[]): PendingHistoryRow[] =>
+  comments.map((comment) => ({ ticketId, sequence: comment.sequence, at: comment.created_at, comment }));
 
 const DELETION_KEYS = ["title", "createdAt", "deletedAt", "sequence"];
 
@@ -272,6 +302,14 @@ export async function writeHistory(db: DB, projectId: number, rows: PendingHisto
       await db.run(
         `INSERT INTO ticket_deletions (project_id, ticket_id, title, created_at, deleted_at) VALUES (?, ?, ?, ?, ?)`,
         projectId, await deletedTicketId(db, projectId), d.title, d.createdAt, d.deletedAt
+      );
+      continue;
+    }
+    if ("comment" in row) {
+      const c = row.comment;
+      await db.run(
+        `INSERT INTO ticket_comments (ticket_id, body, author, created_at) VALUES (?, ?, ?, ?)`,
+        row.ticketId, c.body, c.author, c.created_at
       );
       continue;
     }

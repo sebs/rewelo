@@ -1,3 +1,4 @@
+import type { DB } from "../db/connection.js";
 import { ResourceNotFoundError, ResourceTemplate, type Variables } from "@modelcontextprotocol/server";
 import { cost, priority, value } from "../calculations/priority.js";
 import { rank } from "../calculations/scenario.js";
@@ -8,6 +9,7 @@ import { listRelations } from "../relations/repository.js";
 import { doneTicketIds } from "../workflow/states.js";
 import { getProjectTicketTags, getTicketTags } from "../tags/assignment.js";
 import { listTickets } from "../tickets/repository.js";
+import { countComments, listComments } from "../comments/repository.js";
 import { sanitizeError, AppError } from "../errors.js";
 import { getWeights } from "../weights/repository.js";
 import { checkDocumentSize, dashboard, jsonExport, MAX_DASHBOARD_ROWS, MAX_DOCUMENT_BYTES, resourceUri } from "./documents.js";
@@ -15,6 +17,19 @@ import { MAX_RESULT_BYTES, shorten } from "./results.js";
 import { completers } from "./completions.js";
 import { resolveTicket, type McpContext } from "./toolkit.js";
 import { openBlockers } from "../relations/blocking.js";
+
+// Comments a ticket resource shows: the newest, as the resource has no paging
+const RESOURCE_COMMENTS = 50;
+
+async function ticketComments(db: DB, ticketId: number) {
+  const total = await countComments(db, ticketId);
+  const offset = Math.max(0, total - RESOURCE_COMMENTS);
+  return {
+    comments: (await listComments(db, ticketId, RESOURCE_COMMENTS, offset)).map(({ id, author, body, created_at }) => ({ id, author, body, created_at })),
+    // Present when older comments were left out
+    ...(offset > 0 ? { commentsOmitted: offset } : {}),
+  };
+}
 
 export function registerResources(ctx: McpContext): void {
   const { withDb, withProject, server } = ctx;
@@ -106,7 +121,7 @@ export function registerResources(ctx: McpContext): void {
     }),
     {
       title: "Ticket",
-      description: "One ticket with its description, scores, priorities, tags and relations. The title is percent-encoded in the URI.",
+      description: `One ticket with its description, scores, priorities, tags, relations and comments (the newest ${RESOURCE_COMMENTS}, oldest first; comment_list pages through all). The title is percent-encoded in the URI.`,
       mimeType: "application/json",
     },
     (uri, vars) =>
@@ -129,6 +144,7 @@ export function registerResources(ctx: McpContext): void {
             weighted: weightedPriority(t, weights),
             tags: tagLabels(await getTicketTags(db, t.id)),
             relations: await listRelations(db, proj.id, t.id),
+            ...(await ticketComments(db, t.id)),
             created_at: t.created_at,
             updated_at: t.updated_at,
           };

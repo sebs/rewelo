@@ -15,6 +15,17 @@ export interface SerializedTicket {
   estimate: number;
   risk: number;
   tags: TagPair[];
+  /** Oldest first; only on tickets that have comments */
+  comments?: SerializedComment[];
+}
+
+/** A comment on a ticket, as export json writes it and import json restores it */
+export interface SerializedComment {
+  author: string | null;
+  body: string;
+  created_at: string;
+  /** Position in the original write order (event_order), with history */
+  sequence?: number;
 }
 
 export interface SerializedRelation {
@@ -77,6 +88,7 @@ export interface ImportableTicket {
   estimate: number;
   risk: number;
   tags?: TagPair[];
+  comments?: SerializedComment[];
   history?: ImportableHistory;
 }
 

@@ -39,6 +39,7 @@ src/
   db/           Database connection and migrations
   projects/     Project storage
   tickets/      Ticket storage
+  comments/     Comments on tickets (append-only)
   tags/         Tags, their assignment and the tag change log
   relations/    Ticket relations and their types
   revisions/    Ticket revision history

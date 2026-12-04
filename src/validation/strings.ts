@@ -129,6 +129,60 @@ export function validateTicketDescription(
   return normalized;
 }
 
+export const MAX_COMMENT_BODY = 10_000;
+export const MAX_COMMENT_AUTHOR = 100;
+
+/** A comment's text: free text like a description, but never empty */
+export function validateCommentBody(body: string): string {
+  if (typeof body !== "string" || body.trim().length === 0) {
+    throw new ValidationError("Comment body must not be empty");
+  }
+  if (hasNullBytes(body)) {
+    throw new ValidationError("Comment body must not contain null bytes");
+  }
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(body)) {
+    throw new ValidationError("Comment body must not contain control characters");
+  }
+  if (body.includes("\uFFFD")) {
+    throw new ValidationError("Comment body is not valid UTF-8 (it contains the replacement character \uFFFD)");
+  }
+  if (hasUnpairedSurrogate(body)) {
+    throw new ValidationError("Comment body is not valid Unicode (it contains an unpaired surrogate)");
+  }
+  const normalized = normalize(body);
+  if (normalized.length > MAX_COMMENT_BODY) {
+    throw new ValidationError(`Comment body must not exceed ${MAX_COMMENT_BODY} characters (got ${normalized.length})`);
+  }
+  return normalized;
+}
+
+/**
+ * Who wrote a comment: free text on one line, such as a name or "claude".
+ * Blank is no author (undefined).
+ */
+export function validateCommentAuthor(author: string | undefined | null): string | undefined {
+  if (author === undefined || author === null || author.trim().length === 0) return undefined;
+  if (hasNullBytes(author)) {
+    throw new ValidationError("Comment author must not contain null bytes");
+  }
+  // Shown in tables and channel messages: one line, no escape sequences,
+  // nothing that makes it display as something else
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(author)) {
+    throw new ValidationError("Comment author must not contain newline or control characters");
+  }
+  if (/[\p{Cf}]/u.test(author.replace(/[\u200C\u200D]/g, ""))) {
+    throw new ValidationError("Comment author must not contain invisible or text-direction characters");
+  }
+  if (author.includes("\uFFFD") || hasUnpairedSurrogate(author)) {
+    throw new ValidationError("Comment author is not valid UTF-8");
+  }
+  const normalized = collapseSpaces(normalize(author.trim()));
+  if (normalized.length > MAX_COMMENT_AUTHOR) {
+    throw new ValidationError(`Comment author must not exceed ${MAX_COMMENT_AUTHOR} characters`);
+  }
+  return normalized;
+}
+
 /**
  * Split a "prefix:value" tag string into its two parts. A tag value may not
  * contain a colon, so anything other than exactly one colon is an error rather

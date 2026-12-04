@@ -3,11 +3,11 @@ import { validateWeights } from "../../domain/weights.js";
 import { prefixErrors, ValidationError } from "../../errors.js";
 import { isValidRelationType } from "../../relations/types.js";
 import { assertOneValuePerPrefix, MAX_TAGS_PER_TICKET } from "../../tags/assignment.js";
-import { checkHistory, parseHistory } from "./history.js";
+import { checkHistory, parseComments, parseHistory } from "./history.js";
 import { checkKeys, parseTags } from "./values.js";
 
 // A ticket's keys in export json, --with-history included
-const TICKET_KEYS = ["title", "description", "benefit", "penalty", "estimate", "risk", "tags", "createdAt", "updatedAt", "revisions", "tagChanges"];
+const TICKET_KEYS = ["title", "description", "benefit", "penalty", "estimate", "risk", "tags", "comments", "createdAt", "updatedAt", "revisions", "tagChanges"];
 import type { ImportableTicket, SerializedRelation, SerializedWeights } from "../types.js";
 import { validateTicketDescription, validateTicketTitle } from "../../validation/strings.js";
 
@@ -71,6 +71,8 @@ export function parseTickets(
       return parsed;
     });
 
+    const comments = prefixErrors(at, () => parseComments(t.comments, history?.createdAt));
+
     tickets.push({
       title,
       description,
@@ -79,6 +81,7 @@ export function parseTickets(
       estimate,
       risk,
       tags,
+      ...(comments ? { comments } : {}),
       ...(history ? { history } : {}),
     });
   }

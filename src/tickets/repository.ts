@@ -326,6 +326,7 @@ export async function deleteTicket(
     await db.run(`DELETE FROM ticket_revisions WHERE ticket_id = ?`, ticketId);
     await db.run(`DELETE FROM ticket_tag_changes WHERE ticket_id = ?`, ticketId);
     await db.run(`DELETE FROM ticket_tags WHERE ticket_id = ?`, ticketId);
+    await db.run(`DELETE FROM ticket_comments WHERE ticket_id = ?`, ticketId);
     await db.run(
       `DELETE FROM tickets WHERE id = ? AND project_id = ?`,
       ticketId,

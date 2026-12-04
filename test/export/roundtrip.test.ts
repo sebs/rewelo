@@ -15,6 +15,7 @@ import { exportJson } from "./helpers.js";
 import { importCsv } from "../../src/transfer/csv/import.js";
 import { importJson } from "../../src/transfer/json/import.js";
 import { getEventLog } from "../../src/reports/event-log.js";
+import { addComment, listComments } from "../../src/comments/repository.js";
 import { createRelation, listProjectRelations } from "../../src/relations/repository.js";
 import { getWeights, setWeights } from "../../src/weights/repository.js";
 
@@ -415,5 +416,63 @@ describe("round-trip", () => {
     const [t] = await listTickets(db, projectId);
     assert.equal((await timesOf(t)).leadTimeDays, undefined);
     assert.deepEqual((await getTicketTags(db, t.id)).map((tag) => tag.value), ["done"]);
+  });
+
+  it("JSON round-trip restores every comment with its author and time, into an empty database", async () => {
+    const t = await createTicket(db, { projectId, title: "Login" });
+    await createTicket(db, { projectId, title: "Quiet" });
+    await addComment(db, projectId, t.id, { body: "AC 1 passed\nsee run 41", author: "claude" });
+    await addComment(db, projectId, t.id, { body: "Reviewed" });
+    await db.run("UPDATE tickets SET created_at = '2026-01-01T00:00:00.000Z'");
+    await db.run("UPDATE ticket_comments SET created_at = '2026-01-02T00:00:00.000Z' WHERE body = 'Reviewed'");
+
+    for (const withHistory of [false, true]) {
+      const data = await exportJson(db, projectId, { withHistory });
+      // Only tickets with comments have the key
+      assert.equal("comments" in data.tickets.find((x) => x.title === "Quiet")!, false);
+      const empty = await DB.open(":memory:");
+      try {
+        await migrate(empty);
+        const target = await createProject(empty, "Target");
+        await importJson(empty, target.id, JSON.stringify(data));
+        const [copy] = (await listTickets(empty, target.id)).filter((x) => x.title === "Login");
+        const strip = (c: { author: string | null; body: string; created_at: string }) => [c.author, c.body, c.created_at];
+        assert.deepEqual((await listComments(empty, copy.id)).map(strip), (await listComments(db, t.id)).map(strip), `withHistory ${withHistory}`);
+      } finally {
+        await empty.close();
+      }
+    }
+  });
+
+  it("JSON round-trip with history keeps the order of comments among same-millisecond events", async () => {
+    const t = await createTicket(db, { projectId, title: "A" });
+    await addComment(db, projectId, t.id, { body: "first" });
+    await assignTag(db, t.id, (await createTag(db, projectId, "state", "wip")).id);
+    await addComment(db, projectId, t.id, { body: "second" });
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.run("UPDATE tickets SET created_at = ?, updated_at = ?", at, at);
+    await db.run("UPDATE ticket_comments SET created_at = ?", at);
+    await db.run("UPDATE ticket_tag_changes SET changed_at = ?", at);
+
+    const json = JSON.stringify(await exportJson(db, projectId, { withHistory: true }));
+    const target = await createProject(db, "Target");
+    await importJson(db, target.id, json);
+    const order = async (pid: number) => (await getEventLog(db, pid, undefined, undefined, 0)).map((e) => `${e.type} ${e.detail.body ?? e.detail.value ?? ""}`);
+    assert.deepEqual(await order(target.id), await order(projectId));
+  });
+
+  it("JSON import refuses comments that are malformed, too long or could not have happened", async () => {
+    const target = await createProject(db, "Target");
+    const ticket = (comments: unknown, extra: object = {}) => JSON.stringify({ tickets: [{ title: "T", comments, ...extra }] });
+    const ok = { author: null, body: "x", created_at: "2026-01-01T00:00:00.000Z" };
+    await assert.rejects(importJson(db, target.id, ticket([{ ...ok, body: "a\u0000b" }])), /Ticket 1: comment 1: Comment body must not contain null bytes/);
+    await assert.rejects(importJson(db, target.id, ticket([{ ...ok, body: "a".repeat(10_001) }])), /comment 1: Comment body must not exceed 10000 characters/);
+    await assert.rejects(importJson(db, target.id, ticket([{ ...ok, body: "   " }])), /must not be empty/);
+    await assert.rejects(importJson(db, target.id, ticket([{ ...ok, likes: 3 }])), /likes/);
+    await assert.rejects(importJson(db, target.id, ticket([{ ...ok, author: 7 }])), /author must be a string or null/);
+    await assert.rejects(importJson(db, target.id, ticket([{ ...ok, created_at: "3000-01-01T00:00:00Z" }])), /in the future/);
+    await assert.rejects(importJson(db, target.id, ticket([ok], { createdAt: "2026-02-01T00:00:00Z" })), /before createdAt/);
+    await assert.rejects(importJson(db, target.id, ticket({})), /comments must be an array/);
+    assert.deepEqual(await listTickets(db, target.id), []);
   });
 });

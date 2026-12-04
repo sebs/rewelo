@@ -121,9 +121,23 @@ Table ticket_deletions {
   Note: 'Record of deleted tickets so project diff can report deletions.'
 }
 
+Table ticket_comments {
+  id bigint [pk, increment]
+  ticket_id bigint [not null, ref: > tickets.id]
+  body text [not null, note: 'Up to 10,000 characters']
+  author text [note: 'Free text, such as a name or "claude"; NULL when none was given']
+  created_at text [not null, note: 'ISO-8601 UTC']
+
+  indexes {
+    (ticket_id, created_at)
+  }
+
+  Note: 'Append-only remarks on a ticket: evidence, review findings, decisions, hand-off notes. Deleted with the ticket.'
+}
+
 Table event_order {
   seq bigint [pk, increment]
-  source text [not null, note: 'ticket, revision, tag_change or deletion']
+  source text [not null, note: 'ticket, revision, tag_change, deletion or comment']
   row_id bigint [not null, note: 'Id of the row in the source table']
 
   indexes {

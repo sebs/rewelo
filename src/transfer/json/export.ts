@@ -4,7 +4,7 @@ import { listRevisions } from "../../revisions/repository.js";
 import { getTagChangeLog } from "../../tags/audit.js";
 import { listTags } from "../../tags/repository.js";
 import { jsonChunks, type JsonLayout } from "./stream.js";
-import type { SerializedProject, SerializedTicket, TagPair, SerializedDeletion } from "../types.js";
+import type { SerializedComment, SerializedProject, SerializedTicket, TagPair, SerializedDeletion } from "../types.js";
 import { getWeights } from "../../weights/repository.js";
 
 export async function exportProjectData(
@@ -40,15 +40,36 @@ export async function exportProjectData(
     arr.push(pairs.get(row.tag_id)!);
   }
 
-  const serializedTickets: SerializedTicket[] = tickets.map((ticket) => ({
-    title: ticket.title,
-    description: ticket.description,
-    benefit: ticket.benefit,
-    penalty: ticket.penalty,
-    estimate: ticket.estimate,
-    risk: ticket.risk,
-    tags: tagsByTicket.get(ticket.id) ?? [],
-  }));
+  // Comments are part of a ticket, not of its history: every export has
+  // them, so a backup keeps them
+  const commentsByTicket = new Map<number, SerializedComment[]>();
+  for (const { ticket_id, ...comment } of await db.all<SerializedComment & { ticket_id: number }>(
+    `SELECT c.ticket_id, c.author, c.body, c.created_at
+     FROM ticket_comments c
+     JOIN tickets tk ON tk.id = c.ticket_id
+     WHERE tk.project_id = ?
+     ORDER BY c.ticket_id, c.created_at, c.id`,
+    projectId
+  )) {
+    const list = commentsByTicket.get(ticket_id);
+    if (list) list.push(comment);
+    else commentsByTicket.set(ticket_id, [comment]);
+  }
+
+  const serializedTickets: SerializedTicket[] = tickets.map((ticket) => {
+    const comments = commentsByTicket.get(ticket.id);
+    return {
+      title: ticket.title,
+      description: ticket.description,
+      benefit: ticket.benefit,
+      penalty: ticket.penalty,
+      estimate: ticket.estimate,
+      risk: ticket.risk,
+      tags: tagsByTicket.get(ticket.id) ?? [],
+      // Only where there are some: exports of projects without comments stay as they were
+      ...(comments ? { comments } : {}),
+    };
+  });
 
   const relations = await listProjectRelations(db, projectId);
   const { w1, w2, w3, w4 } = await getWeights(db, projectId);
@@ -143,8 +164,19 @@ async function readProject(
           ticket.id
         )).map((r) => [`${r.source}:${r.row_id}`, r.seq])
       );
+      // The comments again, with their place in the write order
+      const comments = serialized.comments
+        ? await db.all<SerializedComment & { sequence: number | null }>(
+            `SELECT c.author, c.body, c.created_at, eo.seq AS sequence
+             FROM ticket_comments c
+             LEFT JOIN event_order eo ON eo.source = 'comment' AND eo.row_id = c.id
+             WHERE c.ticket_id = ? ORDER BY c.created_at, c.id`,
+            ticket.id
+          )
+        : undefined;
       yield {
         ...serialized,
+        ...(comments ? { comments: comments.map(({ sequence, ...c }) => (sequence === null ? c : { ...c, sequence })) } : {}),
         createdAt: ticket.created_at,
         updatedAt: ticket.updated_at,
         // Without the rows' own ids, which an import doesn't use; tag_id

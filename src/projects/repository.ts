@@ -54,6 +54,7 @@ export async function deleteProject(db: DB, name: string): Promise<boolean> {
     await db.run(`DELETE FROM ticket_revisions WHERE ticket_id IN (SELECT id FROM tickets WHERE project_id = ?)`, pid);
     await db.run(`DELETE FROM ticket_tag_changes WHERE ticket_id IN (SELECT id FROM tickets WHERE project_id = ?)`, pid);
     await db.run(`DELETE FROM ticket_tags WHERE ticket_id IN (SELECT id FROM tickets WHERE project_id = ?)`, pid);
+    await db.run(`DELETE FROM ticket_comments WHERE ticket_id IN (SELECT id FROM tickets WHERE project_id = ?)`, pid);
     await db.run(`DELETE FROM tag_revisions WHERE tag_id IN (SELECT id FROM tags WHERE project_id = ?)`, pid);
     await db.run(`DELETE FROM tickets WHERE project_id = ?`, pid);
     await db.run(`DELETE FROM tags WHERE project_id = ?`, pid);

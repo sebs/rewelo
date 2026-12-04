@@ -59,6 +59,14 @@ const revision = z.object({
   revised_at: timestamp,
 });
 
+const comment = z.object({
+  id: z.number().int(),
+  ticket_id: z.number().int(),
+  body: z.string(),
+  author: z.string().nullable(),
+  created_at: timestamp,
+});
+
 const weights = z.object({
   project_id: z.number().int(),
   w1: z.number(),
@@ -110,6 +118,9 @@ export const outputSchemas = {
   ticket_upsert: z.object({ ticket, action: z.enum(["created", "updated", "unchanged"]) }),
   ticket_delete: deleted,
   ticket_history: z.array(revision),
+
+  comment_add: comment,
+  comment_list: z.array(comment),
 
   tag_create: tag,
   tag_assign: z.array(z.object({
@@ -191,6 +202,7 @@ export const outputSchemas = {
       z.object({ op: z.literal("tag_remove"), ticket: z.string(), tag: z.string(), status: z.enum(["removed", "was_not_assigned"]) }),
       z.object({ op: z.literal("relation_create"), source: z.string(), type: z.string(), target: z.string() }),
       z.object({ op: z.literal("relation_remove"), source: z.string(), type: z.string(), target: z.string() }),
+      z.object({ op: z.literal("comment_add"), ticket: z.string(), author: z.string().nullable() }),
     ])).describe("Each operation's outcome, in order"),
     ranking: rankingComparison(["created", "updated", "deleted", "done", "reopened"])
       .describe("The ranking of the open tickets before (baseline) and after the changes (scenario), as simulate ranks; done: the changes closed the ticket, reopened: they reopened it"),
@@ -335,7 +347,7 @@ export const outputSchemas = {
 
   event_log: z.array(z.object({
     timestamp,
-    type: z.enum(["ticket_created", "ticket_updated", "ticket_deleted", "tag_added", "tag_removed"]),
+    type: z.enum(["ticket_created", "ticket_updated", "ticket_deleted", "tag_added", "tag_removed", "comment_added"]),
     ticketId: z.number().int(),
     ticketTitle: z.string(),
     detail: z.record(z.string(), z.unknown()),
@@ -357,6 +369,13 @@ export const outputSchemas = {
       added: z.array(z.string()),
       removed: z.array(z.string()),
     })),
+    newComments: z.array(z.object({
+      ticketId: z.number().int(),
+      ticketTitle: z.string(),
+      author: z.string().nullable(),
+      body: z.string(),
+      createdAt: timestamp,
+    })).describe("Comments added since, oldest first"),
   }),
 
   import_csv: z.object({ imported: z.number().int() }),

@@ -7,6 +7,10 @@ import { validateProjectName } from "../../validation/strings.js";
 import { withDb, withProject, type GlobalOptions } from "../context.js";
 import { PROJECT_OPTION, parseNonNegativeIntOption, type ProjectOptions } from "../options.js";
 import { emptyPage, escapeControls, formatTable, printResult, printRows } from "../output.js";
+import { truncate } from "../../text.js";
+
+// Characters of a new comment that project diff shows as text (--json has it all)
+const DIFF_COMMENT_CHARS = 200;
 
 // Asks on stderr, so the prompt doesn't mix with --json output. Ctrl-C and
 // Ctrl-D end the command with a failure, so `rw project delete X && ...`
@@ -123,6 +127,7 @@ export function registerProjectCommands(program: Command): void {
             ...t.added.map((tag) => ["tag_added", t.ticketTitle, tag]),
             ...t.removed.map((tag) => ["tag_removed", t.ticketTitle, tag]),
           ]),
+          ...diff.newComments.map((c) => ["comment_added", c.ticketTitle, c.author ? `${c.author}: ${c.body}` : c.body]),
         ];
         if (opts.json) {
           console.log(JSON.stringify(diff));
@@ -153,6 +158,12 @@ export function registerProjectCommands(program: Command): void {
               if (t.added.length > 0) console.log(`  ${escapeControls(t.ticketTitle)}: +${t.added.join(", +")}`);
               if (t.removed.length > 0) console.log(`  ${escapeControls(t.ticketTitle)}: -${t.removed.join(", -")}`);
             });
+          }
+          if (diff.newComments.length > 0) {
+            console.log(`New comments (${diff.newComments.length}):`);
+            diff.newComments.forEach((c) =>
+              console.log(`  ${escapeControls(c.ticketTitle)}${c.author ? ` (${escapeControls(c.author)})` : ""}: ${escapeControls(truncate(c.body, DIFF_COMMENT_CHARS))}${c.body.length > DIFF_COMMENT_CHARS ? "…" : ""}`)
+            );
           }
           if (changes.length === 0) console.log("No changes since " + cmdOpts.since);
         }

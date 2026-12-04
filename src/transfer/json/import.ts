@@ -5,7 +5,7 @@ import { createRelation, RelationConflict, relationExists } from "../../relation
 import { assignTag } from "../../tags/assignment.js";
 import { ensureTag } from "../../tags/repository.js";
 import { createTicket, getTicketByTitle } from "../../tickets/repository.js";
-import { deletionRows, parseDeletions, PendingHistoryRow, prepareHistory, writeHistory } from "./history.js";
+import { commentRows, deletionRows, parseDeletions, PendingHistoryRow, prepareHistory, writeHistory } from "./history.js";
 import { parseRelations, parseTickets, parseWeights } from "./parse.js";
 import { checkDepth, checkJsonSize, checkKeys, parseTags, safeParseJson } from "./values.js";
 import type { ImportableTicket, SerializedRelation, SerializedWeights, TagPair, SerializedDeletion } from "../types.js";
@@ -64,6 +64,7 @@ export async function importProjectData(
       }
 
       if (t.history) history.push(...(await prepareHistory(db, ticket.id, t.history)));
+      if (t.comments) history.push(...commentRows(ticket.id, t.comments));
     }
     history.push(...deletionRows(extras.deletions ?? []));
     tagsCreated += await writeHistory(db, projectId, history);

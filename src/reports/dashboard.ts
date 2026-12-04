@@ -536,6 +536,9 @@ ${options.limit !== undefined ? `<meta name="rewelo-limit" content="${options.li
   .tags { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .35rem; }
   .tags .badge { font-size: .8rem; }
   .related { margin: 0; padding-left: 1.25rem; }
+  .comments { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+  .comments li { border-left: 2px solid var(--line); padding-left: .6rem; }
+  .comments .meta { margin: 0 0 .15rem; }
   .ticket-detail .empty { margin: 0; }
   .ticket-detail > .meta:last-child { margin: .9rem 0 0; }
   ${model.browser ? browserCss(model.browser) : ""}

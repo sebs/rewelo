@@ -29,6 +29,14 @@ export const BROWSER_MAX_TICKETS = 500;
 /** Characters of a description shown in its details; up to 10,000 are stored */
 export const BROWSER_DESCRIPTION = 2000;
 
+/**
+ * A ticket's newest comments shown in its details, and the characters shown
+ * of each: 500 tickets with all of their comments would make a page too
+ * large to load
+ */
+export const BROWSER_COMMENTS = 10;
+export const BROWSER_COMMENT_CHARS = 1000;
+
 export interface BrowserTicket {
   id: number;
   title: string;
@@ -46,6 +54,10 @@ export interface BrowserTicket {
   tags: string[];
   /** Its relations as read from it: "blocks" the other ticket, or "is-blocked-by" it */
   relations: Array<{ type: string; other: string; otherDone: boolean }>;
+  /** Its newest comments (at most BROWSER_COMMENTS), oldest first; bodies cut to BROWSER_COMMENT_CHARS */
+  comments: Array<{ author: string | null; body: string; cut: boolean; createdAt: string }>;
+  /** Its comments in all */
+  commentCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -78,6 +90,28 @@ export async function getTicketBrowser(
     )).map((r) => [r.id, r.description])
   );
   const tags = await getProjectTicketTags(db, projectId);
+  // The newest comments of each ticket listed, oldest first, and how many it
+  // has. One more character than shown, to tell a cut body from a whole one.
+  const comments = new Map<number, BrowserTicket["comments"]>();
+  const commentCounts = new Map<number, number>();
+  for (const c of await db.all<{ ticket_id: number; author: string | null; body: string; created_at: string; total: number }>(
+    `SELECT ticket_id, author, body, created_at, total FROM (
+       SELECT ticket_id, author, substr(body, 1, ?) AS body, created_at, id,
+         row_number() OVER (PARTITION BY ticket_id ORDER BY created_at DESC, id DESC) AS n,
+         count(*) OVER (PARTITION BY ticket_id) AS total
+       FROM ticket_comments WHERE ticket_id IN (SELECT value FROM json_each(?))
+     ) WHERE n <= ? ORDER BY ticket_id, created_at, id`,
+    BROWSER_COMMENT_CHARS + 1,
+    JSON.stringify(listed.map((t) => t.id)),
+    BROWSER_COMMENTS
+  )) {
+    const body = truncate(c.body, BROWSER_COMMENT_CHARS);
+    const comment = { author: c.author, body, cut: body !== c.body, createdAt: c.created_at };
+    const list = comments.get(c.ticket_id);
+    if (list) list.push(comment);
+    else comments.set(c.ticket_id, [comment]);
+    commentCounts.set(c.ticket_id, c.total);
+  }
   const titles = new Map(ranked.map((t) => [t.id, t.title]));
   const related = new Map<number, BrowserTicket["relations"]>();
   const add = (id: number, relation: BrowserTicket["relations"][number]) => {
@@ -107,6 +141,8 @@ export async function getTicketBrowser(
         state: own.find((tag) => tag.prefix === STATE_PREFIX)?.value ?? null,
         tags: own.map((tag) => `${tag.prefix}:${tag.value}`),
         relations: related.get(t.id) ?? [],
+        comments: comments.get(t.id) ?? [],
+        commentCount: commentCounts.get(t.id) ?? 0,
         createdAt: t.created_at,
         updatedAt: t.updated_at,
       };
@@ -213,6 +249,16 @@ function detailHtml(t: BrowserTicket): string {
           .map((r) => `<li><span class="muted">${esc(r.type)}</span> ${esc(r.other)}${r.otherDone ? ` <span class="badge">done</span>` : ""}</li>`)
           .join("")}</ul>`
       : `<p class="empty">No relations.</p>`;
+  const left = t.commentCount - t.comments.length;
+  const comments =
+    t.comments.length > 0
+      ? `${left > 0 ? `<p class="meta">The newest ${t.comments.length} of ${t.commentCount} comments; <code>rw comment list</code> or <code>comment_list</code> lists them all.</p>` : ""}<ol class="comments">${t.comments
+          .map(
+            (c) =>
+              `<li><p class="meta">${c.author ? `${esc(c.author)} · ` : ""}${esc(c.createdAt)}</p><p class="desc">${esc(c.body)}${c.cut ? "…" : ""}</p></li>`
+          )
+          .join("")}</ol>`
+      : `<p class="empty">No comments.</p>`;
   return `<dialog id="${id}" class="ticket-detail" closedby="any" aria-labelledby="${id}-title">
   <div class="dialog-head"><h2 id="${id}-title">${esc(t.title)}</h2><button type="button" class="close" commandfor="${id}" command="close" aria-label="Close">×</button></div>
   <dl class="scores">${scores}</dl>
@@ -222,6 +268,8 @@ function detailHtml(t: BrowserTicket): string {
   ${tags}
   <h3>Relations</h3>
   ${relations}
+  <h3>Comments</h3>
+  ${comments}
   <p class="meta">Created ${esc(t.createdAt)} · updated ${esc(t.updatedAt)}</p>
 </dialog>`;
 }

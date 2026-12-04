@@ -154,7 +154,7 @@ export function registerReportTools(ctx: McpContext): void {
 
   tool(
     "event_log",
-    "Get a unified event stream combining ticket creates, updates, deletes, and tag changes. Without since/after: the newest events, newest first. With since or after: the events after it, oldest first. To poll incrementally without missing events, pass the sequence of the last event received as the next after.",
+    "Get a unified event stream combining ticket creates, updates, deletes, tag changes and comments (comment_added, with the comment's author and body). Without since/after: the newest events, newest first. With since or after: the events after it, oldest first. To poll incrementally without missing events, pass the sequence of the last event received as the next after.",
     {
       ...PROJECT_ARG,
       since: z.string().optional().describe("Only events after this ISO timestamp (then oldest first)"),
@@ -168,7 +168,7 @@ export function registerReportTools(ctx: McpContext): void {
 
   tool(
     "project_diff",
-    "Compare project state against a point in time. Returns new tickets, title/description/score changes, deleted tickets, and tag changes since the timestamp.",
+    "Compare project state against a point in time. Returns new tickets, title/description/score changes, deleted tickets, tag changes and new comments since the timestamp.",
     {
       ...PROJECT_ARG,
       since: z.string().describe("ISO timestamp to diff from (e.g. '2026-03-10T00:00:00Z')"),

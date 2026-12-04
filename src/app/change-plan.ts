@@ -8,7 +8,8 @@ import { normalizeRelationType } from "../relations/types.js";
 import { assignTag, removeTag } from "../tags/assignment.js";
 import { ensureTag, getTag } from "../tags/repository.js";
 import { createTicket, deleteTicket, listTickets, updateTicket } from "../tickets/repository.js";
-import { parseTag, validateTicketDescription, validateTicketTitle } from "../validation/strings.js";
+import { parseTag, validateCommentAuthor, validateCommentBody, validateTicketDescription, validateTicketTitle } from "../validation/strings.js";
+import { addComment } from "../comments/repository.js";
 import { getWeights } from "../weights/repository.js";
 import { requireTicket } from "./tickets.js";
 
@@ -26,7 +27,8 @@ export type Operation =
   | { op: "tag_assign"; ticket: string; tag: string }
   | { op: "tag_remove"; ticket: string; tag: string }
   | ({ op: "relation_create" } & RelationChange)
-  | ({ op: "relation_remove" } & RelationChange);
+  | ({ op: "relation_remove" } & RelationChange)
+  | { op: "comment_add"; ticket: string; body: string; author?: string };
 
 // done/reopened: the plan closed a ticket (it leaves the ranking of open
 // tickets) or reopened one (it joins it)
@@ -100,6 +102,14 @@ async function applyOperation(db: DB, projectId: number, op: Operation, changes:
       if (op.op === "relation_create") await createRelation(db, projectId, source.id, target.id, op.type);
       else await removeRelation(db, projectId, source.id, target.id, op.type);
       return { op: op.op, source: source.title, type: normalizeRelationType(op.type), target: target.title };
+    }
+    case "comment_add": {
+      // Records why the plan was made, or what it was for: no ranking change
+      const body = validateCommentBody(op.body);
+      const author = validateCommentAuthor(op.author);
+      const t = await requireTicket(db, projectId, op.ticket);
+      const comment = await addComment(db, projectId, t.id, { body, author });
+      return { op: op.op, ticket: t.title, author: comment.author };
     }
   }
 }

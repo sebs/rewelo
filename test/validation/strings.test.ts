@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { ValidationError } from "../../src/errors.js";
 import { truncate } from "../../src/text.js";
-import { validateProjectName, validateTicketTitle, validateTicketDescription, validateTagPrefix, validateTagValue } from "../../src/validation/strings.js";
+import { validateCommentAuthor, validateCommentBody, validateProjectName, validateTicketTitle, validateTicketDescription, validateTagPrefix, validateTagValue } from "../../src/validation/strings.js";
 
 describe("truncate", () => {
   it("never cuts an emoji in half", () => {
@@ -237,5 +237,55 @@ describe("tag prefix and value", () => {
       assert.throws(() => validateTagValue(raw), /contain only lowercase letters, digits and hyphens/, raw);
       assert.throws(() => validateTagPrefix(raw), /contain only lowercase letters, digits and hyphens/, raw);
     }
+  });
+});
+
+describe("validateCommentBody", () => {
+  it("accepts free text on several lines, NFC-normalised", () => {
+    assert.equal(validateCommentBody("AC 1: passed\n\tsee run 41"), "AC 1: passed\n\tsee run 41");
+    assert.equal(validateCommentBody("cafe\u0301"), "caf\u00e9");
+  });
+
+  it("refuses an empty or blank body", () => {
+    assert.throws(() => validateCommentBody(""), /must not be empty/);
+    assert.throws(() => validateCommentBody(" \n "), /must not be empty/);
+  });
+
+  it("refuses a null byte", () => {
+    assert.throws(() => validateCommentBody("a\0b"), (err: Error) => err instanceof ValidationError && /null bytes/.test(err.message));
+  });
+
+  it("refuses a body over the length limit, naming the limit", () => {
+    assert.equal(validateCommentBody("a".repeat(10_000)).length, 10_000);
+    assert.throws(() => validateCommentBody("a".repeat(10_001)), /must not exceed 10000 characters/);
+  });
+
+  it("refuses escape sequences, broken UTF-8 and unpaired surrogates", () => {
+    assert.throws(() => validateCommentBody("esc\u001b[31mRED"), /control characters/);
+    assert.throws(() => validateCommentBody("caf\uFFFD"), /not valid UTF-8/);
+    assert.throws(() => validateCommentBody("a\uD800b"), /unpaired surrogate/);
+  });
+});
+
+describe("validateCommentAuthor", () => {
+  it("is no author when absent or blank", () => {
+    assert.equal(validateCommentAuthor(undefined), undefined);
+    assert.equal(validateCommentAuthor(null), undefined);
+    assert.equal(validateCommentAuthor("   "), undefined);
+  });
+
+  it("trims and collapses spaces", () => {
+    assert.equal(validateCommentAuthor("  Ada   Lovelace "), "Ada Lovelace");
+  });
+
+  it("refuses line breaks, control and text-direction characters", () => {
+    assert.throws(() => validateCommentAuthor("a\nb"), /newline or control/);
+    assert.throws(() => validateCommentAuthor("a\u2028b"), /newline or control/);
+    assert.throws(() => validateCommentAuthor("a\u202Eb"), /invisible or text-direction/);
+    assert.throws(() => validateCommentAuthor("a\0b"), /null bytes/);
+  });
+
+  it("refuses an author over 100 characters", () => {
+    assert.throws(() => validateCommentAuthor("a".repeat(101)), /must not exceed 100 characters/);
   });
 });

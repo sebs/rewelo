@@ -3,7 +3,7 @@ import { normalizeSince } from "../validation/timestamps.js";
 
 export interface ProjectEvent {
   timestamp: string;
-  type: "ticket_created" | "ticket_updated" | "ticket_deleted" | "tag_added" | "tag_removed";
+  type: "ticket_created" | "ticket_updated" | "ticket_deleted" | "tag_added" | "tag_removed" | "comment_added";
   ticketId: number;
   ticketTitle: string;
   detail: Record<string, unknown>;
@@ -34,11 +34,12 @@ export async function getEventLog(
     params.push(since);
   }
 
-  // Union four event sources into one chronological stream:
+  // Union five event sources into one chronological stream:
   // 1. Ticket creations (from tickets table)
   // 2. Score/title changes (from ticket_revisions — the revision is the BEFORE snapshot)
   // 3. Tag changes (from ticket_tag_changes)
-  // 4. Ticket deletions (from ticket_deletions; the ticket's own history is
+  // 4. Comments (from ticket_comments)
+  // 5. Ticket deletions (from ticket_deletions; the ticket's own history is
   //    deleted with it, so this is the only trace it leaves)
   // Without since: the newest events. With since: the events right after it,
   // oldest first, so polling from the last timestamp of each page reaches
@@ -97,6 +98,19 @@ export async function getEventLog(
       UNION ALL
 
       SELECT
+        cm.created_at AS ts,
+        'comment_added' AS type,
+        1 AS rank, (SELECT eo.seq FROM event_order eo WHERE eo.source = 'comment' AND eo.row_id = cm.id) AS seq,
+        cm.ticket_id,
+        t.title AS ticket_title,
+        json_object('commentId', cm.id, 'author', cm.author, 'body', cm.body) AS detail
+      FROM ticket_comments cm
+      JOIN tickets t ON t.id = cm.ticket_id
+      WHERE t.project_id = ?${sinceClause.replace("ts", "cm.created_at")}
+
+      UNION ALL
+
+      SELECT
         d.deleted_at AS ts,
         'ticket_deleted' AS type,
         2 AS rank, (SELECT eo.seq FROM event_order eo WHERE eo.source = 'deletion' AND eo.row_id = d.id) AS seq,
@@ -108,12 +122,12 @@ export async function getEventLog(
     ) events
     ${after !== undefined ? "WHERE seq > ?" : ""}
     -- Timestamps have millisecond resolution, so break ties by the order the
-    -- rows were written (event_order), across all four tables
+    -- rows were written (event_order), across all five tables
     ORDER BY ${after !== undefined ? `seq ${order}` : `ts ${order}, seq ${order}, rank ${order}`}
   `;
 
   // Add projectId for each UNION branch
-  for (let branch = 1; branch < 4; branch++) {
+  for (let branch = 1; branch < 5; branch++) {
     params.push(projectId);
     if (since !== undefined) params.push(since);
   }

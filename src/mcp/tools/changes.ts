@@ -20,12 +20,13 @@ export function registerChangeTools(ctx: McpContext): void {
     z.strictObject({ op: z.literal("tag_remove"), ticket: z.string(), tag: z.string().describe("prefix:value") }),
     z.strictObject({ op: z.literal("relation_create"), ...relation }),
     z.strictObject({ op: z.literal("relation_remove"), ...relation }),
+    z.strictObject({ op: z.literal("comment_add"), ticket: z.string(), body: z.string(), author: z.string().optional() }),
   ]) satisfies z.ZodType<Operation>;
   const MAX_OPERATIONS = 1000;
 
   tool(
     "apply_changes",
-    "Apply a list of changes in one transaction: all of them or, when one fails, none. Operations: ticket_create, ticket_update, ticket_delete, tag_assign and tag_remove (tag as prefix:value; a missing tag is created), relation_create, relation_remove, each with the parameters of the tool of that name. With dryRun, nothing is written: the result shows what the changes would do. Returns each operation's outcome and how the ranking of the open tickets (not state:done, as simulate ranks) changes; a ticket the changes close or reopen is marked done or reopened. Use it to groom a backlog in one step, and dryRun to review a plan with the user first.",
+    "Apply a list of changes in one transaction: all of them or, when one fails, none. Operations: ticket_create, ticket_update, ticket_delete, tag_assign and tag_remove (tag as prefix:value; a missing tag is created), relation_create, relation_remove, comment_add, each with the parameters of the tool of that name. A comment_add records on a ticket why the changes were made, and is written only if they all are. With dryRun, nothing is written: the result shows what the changes would do. Returns each operation's outcome and how the ranking of the open tickets (not state:done, as simulate ranks) changes; a ticket the changes close or reopen is marked done or reopened. Use it to groom a backlog in one step, and dryRun to review a plan with the user first.",
     {
       ...PROJECT_ARG,
       operations: z.array(operation).min(1).max(MAX_OPERATIONS).describe("Changes, applied in order"),
